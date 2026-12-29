@@ -11,7 +11,7 @@ const p=(n,title,variants)=>({id:'gid://shopify/Product/'+n,handle:'item-'+n,tit
   variants:{nodes:variants,pageInfo:{hasNextPage:n===1,endCursor:n===1?'next-variant':null}}});
 const mk=(hostname='localhost',publicToken='')=>{
   const calls=[];let responses=[];
-  const context=vm.createContext({location:{hostname},URL,AbortSignal,fetch:async(url,options)=>{
+  const context=vm.createContext({location:{hostname,protocol:'https:'},URL,AbortSignal,fetch:async(url,options)=>{
     if(url==='storefront-config.json')return {ok:true,status:200,json:async()=>({publicStorefrontToken:publicToken})};
     calls.push({url,options,body:JSON.parse(options.body)});
     const reply=responses.shift();if(!reply)throw Error('unexpected request');
@@ -56,7 +56,20 @@ const ok=data=>({body:{data}});const plain=x=>JSON.parse(JSON.stringify(x));
   const rejected=mk('localhost','shpat_not-a-real-private-token');
   await assert.rejects(rejected.run('shopifyRequest("{ shop { name } }")'),/Invalid public Storefront token/);
   assert.equal(rejected.calls.length,0);
-  const publicSite=mk('enigmist.com');
+  for (const host of ['enigmist.com','www.enigmist.com']) {
+    const site=mk(host,'00000000000000000000000000000000');
+    site.setResponses([ok({cartCreate:{cart:{checkoutUrl:'https://pb020b-jd.myshopify.com/checkouts/test',totalQuantity:2},userErrors:[],warnings:[]}})]);
+    assert.equal(await site.run('createShopifyCheckout('+line+')'),'https://pb020b-jd.myshopify.com/checkouts/test');
+    assert.equal(site.calls[0].options.headers['X-Shopify-Storefront-Access-Token'],'00000000000000000000000000000000');
+  }
+  const configure=require('../configure-storefront.cjs');
+  const fixtureToken='a'.repeat(32);
+  await assert.rejects(configure(''),/Set SHOPIFY/);
+  await assert.rejects(configure(fixtureToken,async()=>({ok:false,status:401})),/401/);
+  const reply=nodes=>async()=>({ok:true,json:async()=>({data:{products:{nodes}}})});
+  await assert.rejects(configure(fixtureToken,reply([])),/No sellable/);
+  assert.equal(JSON.parse(await configure(fixtureToken,reply([{availableForSale:true}]))).publicStorefrontToken,fixtureToken);
+  const publicSite=mk('unapproved.example');
   await assert.rejects(publicSite.run('createShopifyCheckout('+line+')'),/not open/);
   assert.equal(publicSite.calls.length,0);
   a.setResponses([{status:503,body:{}}]);await assert.rejects(a.run('loadShopifyCatalogue()'),/503/);
@@ -64,5 +77,5 @@ const ok=data=>({body:{data}});const plain=x=>JSON.parse(JSON.stringify(x));
   assert.equal(a.run('safeShopifyImage("https://evil.example/image.png")'),'');
   assert.equal(a.run('safeShopifyImage("javascript:alert(1)")'),'');
   assert.throws(()=>a.run('safeCheckoutUrl("https://pb020b-jd.myshopify.com.evil.example")'),/unexpected checkout/);
-  console.log('PASS: Shopify query pagination, variant normalization, price and currency, strict image URLs, AU cart input, no secrets, error handling, unsafe checkout rejection and production gate.');
+  console.log('PASS: Shopify query pagination, variant normalization, price and currency, strict image URLs, AU cart input, no secrets, error handling, unsafe checkout rejection and production hosts, build validation and preview gate.');
 })().catch(e=>{console.error(e);process.exit(1)});
