@@ -6,8 +6,8 @@ const ENIGMIST_SHOPIFY = Object.freeze({
   shop: 'pb020b-jd.myshopify.com',
   apiVersion: '2026-10',
   country: 'AU',
-  // The production storefront must not open checkout until separately approved.
-  checkoutEnabled: ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+  // Shopify controls payment test mode. Only allow the brand domains and local development.
+  checkoutEnabled: (location.protocol === 'https:' && ['enigmist.com', 'www.enigmist.com'].includes(location.hostname)) || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 });
 const SHOPIFY_URL = 'https://' + ENIGMIST_SHOPIFY.shop + '/api/' + ENIGMIST_SHOPIFY.apiVersion + '/graphql.json';
 const PRODUCT_VARIANT = `
@@ -72,7 +72,7 @@ function safeShopifyImage(url) {
   try {
     const parsed = new URL(url);
     const host = parsed.hostname;
-    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password &&
+    if (parsed.protocol === 'https:' && !parsed.port && !parsed.username && !parsed.password &&
         (host === 'cdn.shopify.com' || host === 'cdn.shopifycdn.net' ||
          host === ENIGMIST_SHOPIFY.shop || host === 'enigmist.com' || host === 'www.enigmist.com')) {
       return parsed.href;
@@ -85,7 +85,7 @@ function safeCheckoutUrl(url) {
   try {
     const parsed = new URL(url);
     const host = parsed.hostname;
-    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password &&
+    if (parsed.protocol === 'https:' && !parsed.port && !parsed.username && !parsed.password &&
         (host === ENIGMIST_SHOPIFY.shop || host === 'checkout.shopify.com' ||
          host === 'shop.app' || host === 'checkout.shop.app')) return parsed.href;
   } catch {}
