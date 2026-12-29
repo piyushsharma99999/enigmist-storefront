@@ -90,7 +90,7 @@ function updateHero() {
   if(!p||!image||!label) return;
   image.src=imageSrc(p); image.alt=p.images[0]?.alt||p.name;
   label.firstElementChild.textContent=p.name;
-  label.lastElementChild.textContent='COLLECTION PREVIEW';
+  label.lastElementChild.textContent='COLLECTION 001';
 }
 function variantLabel(v, p) {
   const options=v.options.filter(o=>p.variants.some(other=>
@@ -153,7 +153,7 @@ function renderDetail() {
     (v?escapeHtml(v.options.map(o=>o.name+': '+o.value).join(' · ')||v.title):'Choose an available option to continue.')+
     '</p><button class="primary" data-action="add" '+(v?.available?'':'disabled')+'>'+ (p.available?'Add to bag':'Sold out')+
     '</button><button data-wish="'+escapeHtml(p.handle)+'" id="detail-wish"></button>'+
-    '<details><summary>Shipping and returns</summary><p>Pre-launch preview. Shipping, taxes, and final totals are calculated in Shopify checkout when the store is open.</p></details></div></div>';
+    '<details><summary>Shipping and taxes</summary><p>Enter your delivery address at checkout to see shipping options and the final total.</p></details></div></div>';
   const related=document.querySelector('#related');
   related.innerHTML=products.filter(x=>x.handle!==p.handle).map(card).join('');
   if(!related.children.length) related.previousElementSibling.hidden=true;
@@ -184,13 +184,19 @@ function bag(message='') {
   changedBag=false;
   const checkout=cart.length?(ENIGMIST_SHOPIFY.checkoutEnabled?
     '<button class="primary" data-action="checkout" '+(checkoutBusy?'disabled':'')+'>'+
-    (checkoutBusy?'Connecting to Shopify…':'Open Shopify test checkout')+'</button>':
-    '<button class="primary" disabled>Checkout opens at launch</button>'):'';
+    (checkoutBusy?'Connecting to Shopify…':'Continue to checkout')+'</button>':
+    '<button class="primary" disabled>Checkout unavailable on this domain</button>'):'';
   show('<h2>Your bag</h2>'+(notice?'<p class="notice" role="status">'+escapeHtml(notice)+'</p>':'')+
     (rows||'<p>Your bag is empty.</p>')+'<h3>Subtotal: '+escapeHtml(subtotal)+'</h3>'+
     '<p class="muted">Shipping and taxes are calculated at checkout. '+(ENIGMIST_SHOPIFY.checkoutEnabled?
-      'Use Shopify test mode only.':'Pre-launch preview — no orders or payments.')+'</p>'+checkout,true);
+      'Payment is handled by Shopify.':'Checkout is unavailable on this domain.')+'</p>'+checkout,true);
 }
+window.addEventListener('pageshow', () => {
+  if (checkoutBusy) {
+    checkoutBusy=false;
+    if(modal.open) bag();
+  }
+});
 async function startCheckout() {
   if(checkoutBusy||!cart.length||!ENIGMIST_SHOPIFY.checkoutEnabled) return;
   checkoutBusy=true; bag();
