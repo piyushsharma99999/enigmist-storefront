@@ -1,68 +1,281 @@
-const money = n => new Intl.NumberFormat('en-AU', {style:'currency',currency:'AUD'}).format(n);
-const sizes = ['S','M','L','XL','XXL'];
-// Preview-only limits; real checkout must enforce its own server-side rules.
-const MAX_PREVIEW_QTY = 10;
-const MAX_STORAGE_CHARS = 65536;
-const MAX_STORED_ITEMS = 250;
-const findProduct = id => products.find(p => p.id === id);
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
-function imageSrc(p){
-  const path = productImages[p.id];
-  // Only allow local product image paths in the static catalogue.
-  return typeof path === 'string' && /^images\/products\/[a-z0-9_-]+\.(?:png|jpe?g|webp|avif)$/i.test(path)
-    ? path : 'images/brand/identity.png';
-}
-const modal = document.querySelector('#modal');
-const grid = document.querySelector('#products');
-const search = document.querySelector('#search');
-const detailRoot = document.querySelector('#product-detail');
-let filter = 'All', selectedSize = '', currentProduct = null, savedOnly = false;
-function read(key){
+const money = (n, currency = 'AUD') => new Intl.NumberFormat('en-AU', {
+  style:'currency', currency, currencyDisplay:'symbol'
+}).format(n);
+const MAX_QTY = 10, MAX_ITEMS = 100;
+const CART_KEY = 'enigmist-shopify-bag-v1', WISH_KEY = 'enigmist-shopify-wishlist-v1';
+const modal = document.querySelector('#modal'), grid = document.querySelector('#products');
+const search = document.querySelector('#search'), detailRoot = document.querySelector('#product-detail');
+const bagButton = document.querySelector('#bag');
+let products = [], cart = [], wishlist = [], filter = 'All', savedOnly = false;
+let currentProduct = null, selectedVariant = '', selectedImage = 0;
+let catalogueStatus = 'loading', checkoutBusy = false, changedBag = false;
+
+function read(key) {
   try {
     const raw = localStorage.getItem(key);
-    if (!raw || raw.length > MAX_STORAGE_CHARS) return [];
+    if (!raw || raw.length > 65536) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.slice(0, MAX_STORED_ITEMS) : [];
+    return Array.isArray(parsed) ? parsed.slice(0, MAX_ITEMS) : [];
   } catch { return []; }
 }
-function normaliseCart(items){
-  const valid = new Map();
-  for(const x of items){
-    if(!x || typeof x !== 'object' || !findProduct(x.id) ||
-       !sizes.includes(x.size) || !Number.isSafeInteger(x.qty) || x.qty < 1) continue;
-    const key = x.id + ':' + x.size;
-    const prior = valid.get(key)?.qty || 0;
-    valid.set(key, {id:x.id, size:x.size, qty:Math.min(MAX_PREVIEW_QTY, prior + Math.min(x.qty, MAX_PREVIEW_QTY))});
+function persist() {
+  try {
+    localStorage.setItem(CART_KEY, JSON.stringify(cart));
+    localStorage.setItem(WISH_KEY, JSON.stringify(wishlist));
+  } catch {}
+  bagButton.textContent = 'Bag (' + cart.reduce((n,x)=>n+x.qty,0) + ')';
+  const b = document.querySelector('#wishlist-toggle');
+  if (b) {
+    b.textContent = (savedOnly ? 'Show all' : 'Wishlist') + ' (' + wishlist.length + ')';
+    b.setAttribute('aria-pressed', String(savedOnly));
   }
-  return [...valid.values()];
 }
-let cart=normaliseCart(read('enigmist-preview-cart-v1'));
-let wishlist=[...new Set(read('enigmist-wishlist-v1').filter(id=>findProduct(id)))];
-function persist(){try{localStorage.setItem('enigmist-preview-cart-v1',JSON.stringify(cart));localStorage.setItem('enigmist-wishlist-v1',JSON.stringify(wishlist))}catch{}document.querySelector('#bag').textContent=`Bag (${cart.reduce((s,x)=>s+x.qty,0)})`;const b=document.querySelector('#wishlist-toggle');if(b){b.textContent=`${savedOnly?'Show all':'Wishlist'} (${wishlist.length})`;b.setAttribute('aria-pressed',String(savedOnly))}}
-const descriptions = {
-  11: 'A washed-black oversized hoodie concept with the ENIGMIST cipher emblem as a minimal chest print.',
-  12: 'An ivory oversized T-shirt concept featuring our custom serif ENIGMIST wordmark.'
-};
-function url(p){return `product.html?id=${encodeURIComponent(p.id)}`}
-function art(p){return `<div class="art"><img class="product-image" src="${imageSrc(p)}" alt="${escapeHtml(p.name)} ${escapeHtml(p.type)}" loading="lazy"></div>`}
-function heart(p){const saved=wishlist.includes(p.id);return `<button class="heart" data-wish="${p.id}" aria-label="${saved?'Remove from':'Add to'} wishlist: ${escapeHtml(p.name)}" aria-pressed="${saved}">${saved?'♥':'♡'}</button>`}
-function card(p){return `<article class="product"><a href="${url(p)}">${art(p)}<h3>${escapeHtml(p.name)}</h3><span class="muted">${escapeHtml(p.type)} · ${money(p.price)} AUD · Concept</span></a>${heart(p)}</article>`}
-function render(){if(!grid)return;const q=search.value.toLowerCase().trim();grid.innerHTML=products.filter(p=>(filter==='All'||p.type===filter)&&(!savedOnly||wishlist.includes(p.id))&&(p.name+' '+p.theme+' '+p.type).toLowerCase().includes(q)).map(card).join('')||'<p>No matching products.</p>'}
-function renderDetail(){if(!detailRoot)return;const id=new URLSearchParams(location.search).get('id');currentProduct=products.find(p=>String(p.id)===id);if(!currentProduct){detailRoot.innerHTML='<h2>Product not found.</h2><p>Return to the collection to explore our designs.</p>';return}const p=currentProduct;document.title=`${p.name} — ENIGMIST`;detailRoot.innerHTML=`<div class="product-layout"><div><button class="zoom-button" data-zoom="${p.id}" aria-label="Enlarge garment image">${art(p)}</button><p class="muted">Click image to enlarge · Concept mockup</p></div><div><span class="eyebrow">Collection 001 / ${escapeHtml(p.type)}</span><h1>${escapeHtml(p.name)}</h1><p>${money(p.price)} AUD <small class="muted">Indicative price</small></p><p>${escapeHtml(descriptions[p.id])}</p><p class="muted">${escapeHtml(p.theme)} · Concept garment</p><strong>Select size</strong><div class="size-options" role="group" aria-label="Size">${sizes.map(s=>`<button data-size="${s}" aria-pressed="false">${s}</button>`).join('')}</div><p id="size-status" role="status" class="muted">Choose a size to continue.</p><button class="primary" data-add="${p.id}" disabled>Add to preview bag</button><button data-wish="${p.id}" id="detail-wish"></button><details><summary>Size guide</summary><p>Sizes S–XXL are proposed. Actual garment measurements and fit will be confirmed after supplier sampling. This is not a final sizing chart.</p></details><details><summary>Garment details</summary><p>Illustrated graphic print concept. Fabric, weight, print method and care instructions are not yet confirmed.</p></details><details><summary>Shipping and returns</summary><p>Pre-launch preview only. No orders or payments are accepted.</p></details></div></div>`;document.querySelector('#related').innerHTML=products.filter(x=>x.id!==p.id).map(card).join('');updateWish()}
-function updateWish(){const b=document.querySelector('#detail-wish');if(b&&currentProduct){const saved=wishlist.includes(currentProduct.id);b.textContent=saved?'♥ Saved to wishlist':'♡ Save to wishlist';b.setAttribute('aria-pressed',String(saved))}}
-function show(html,drawer=false){modal.classList.toggle('drawer',drawer);modal.innerHTML='<button class="close" data-action="close" aria-label="Close">✕</button>'+html;if(!modal.open)modal.showModal()}
-function bag(){const total=cart.reduce((s,x)=>s+products.find(p=>p.id===x.id).price*x.qty,0);show(`<h2>Your preview bag</h2>${cart.map((x,i)=>{const p=products.find(p=>p.id===x.id);return `<div class="cartline"><a href="${url(p)}"><img class="cart-thumb" src="${imageSrc(p)}" alt="${escapeHtml(p.name)}"></a><div class="cart-info"><strong>${escapeHtml(p.name)}</strong><p class="muted">Size ${x.size} · ${money(p.price*x.qty)}</p><button data-remove="${i}">Remove</button></div><div><button data-minus="${i}" aria-label="Decrease quantity">−</button> ${x.qty} <button data-plus="${i}" aria-label="Increase quantity" ${x.qty>=MAX_PREVIEW_QTY?'disabled':''}>+</button></div></div>`}).join('')||'<p>Your bag is empty.</p>'}<h3>Subtotal: ${money(total)} AUD</h3><p class="muted">Concept prices only. Shipping and taxes are not calculated. Preview limit: 10 per product and size. No orders are accepted.</p>${cart.length?'<button class="primary" data-action="checkout">Preview checkout</button>':''}`,true)}
-if(grid){const b=document.createElement('button');b.id='wishlist-toggle';b.className='wishlist-toggle';grid.before(b);b.onclick=()=>{savedOnly=!savedOnly;persist();render()};search.oninput=render;document.querySelectorAll('.filter').forEach(b=>b.onclick=()=>{filter=b.dataset.filter;document.querySelectorAll('.filter').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b))});render()})}
-document.querySelector('#bag').onclick=bag;
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
-if(d.wish){const id=Number(d.wish);if(!findProduct(id))return;wishlist=wishlist.includes(id)?wishlist.filter(x=>x!==id):[...wishlist,id];persist();render();updateWish();document.querySelectorAll('.heart').forEach(h=>{const saved=wishlist.includes(Number(h.dataset.wish));h.textContent=saved?'♥':'♡';h.setAttribute('aria-pressed',String(saved));h.setAttribute('aria-label',`${saved?'Remove from':'Add to'} wishlist: ${products.find(p=>p.id===Number(h.dataset.wish)).name}`)})}
-if(d.size){if(!currentProduct||!sizes.includes(d.size))return;selectedSize=d.size;document.querySelectorAll('[data-size]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));document.querySelector('[data-add]').disabled=false;document.querySelector('#size-status').textContent=`Selected size: ${selectedSize}`}
-if(d.zoom){const p=findProduct(Number(d.zoom));if(!p)return;show(`<img class="zoom-image" src="${imageSrc(p)}" alt="Enlarged ${escapeHtml(p.name)}">`)}
-if(d.add&&sizes.includes(selectedSize)){const id=Number(d.add);if(!currentProduct||currentProduct.id!==id||!findProduct(id))return;const x=cart.find(x=>x.id===id&&x.size===selectedSize);if(x)x.qty=Math.min(MAX_PREVIEW_QTY,x.qty+1);else cart.push({id,size:selectedSize,qty:1});persist();bag()}
-for(const action of ['minus','plus','remove']){if(d[action]!==undefined){const i=Number(d[action]);if(!Number.isSafeInteger(i)||i<0||!cart[i])continue;if(action==='remove')cart.splice(i,1);else if(action==='plus')cart[i].qty=Math.min(MAX_PREVIEW_QTY,cart[i].qty+1);else if(--cart[i].qty===0)cart.splice(i,1);persist();bag()}}
-if(d.action==='close')modal.close();if(d.action==='checkout')show('<h2>Demo checkout</h2><p class="notice">Demonstration only. No payment, personal information or order will be collected.</p><button data-action="back">Return to bag</button>',true);if(d.action==='back')bag()});
-render();renderDetail();persist();
+function findProduct(handle) { return products.find(p=>p.handle===handle); }
+function findVariant(id) {
+  for(const p of products) {
+    const variant = p.variants.find(v=>v.id===id);
+    if(variant) return {p, variant};
+  }
+  return null;
+}
+function normaliseCart(items) {
+  const result = new Map();
+  for (const item of items) {
+    if (!item || !Number.isSafeInteger(item.qty) || item.qty < 1 ||
+        !findVariant(item.variantId)?.variant.available) { changedBag = true; continue; }
+    const prior = result.get(item.variantId)?.qty || 0;
+    result.set(item.variantId, {variantId:item.variantId, qty:Math.min(MAX_QTY,prior+item.qty)});
+  }
+  return [...result.values()];
+}
+function productUrl(p) { return 'product.html?handle=' + encodeURIComponent(p.handle); }
+function imageSrc(p, index=0) { return p.images[index]?.url || 'images/brand/identity.png'; }
+function imageMarkup(p, index=0) {
+  const alt = p.images[index]?.alt || p.name;
+  return '<img class="product-image" src="' + escapeHtml(imageSrc(p,index)) +
+    '" alt="' + escapeHtml(alt) + '" loading="lazy">';
+}
+function art(p, index=0) { return '<div class="art">' + imageMarkup(p,index) + '</div>'; }
+function priceText(p) {
+  const available=p.variants.filter(v=>v.available);
+  const variants=available.length?available:p.variants;
+  if(!variants.length) return 'Price unavailable';
+  const sorted=[...variants].sort((a,b)=>a.price-b.price);
+  const initial=sorted[0], range=sorted.some(v=>v.price!==initial.price || v.currency!==initial.currency);
+  return (range?'From ':'')+money(initial.price,initial.currency)+' '+initial.currency;
+}
+function heart(p) {
+  const saved=wishlist.includes(p.handle);
+  return '<button class="heart" data-wish="'+escapeHtml(p.handle)+'" aria-label="'+
+    (saved?'Remove from':'Add to')+' wishlist: '+escapeHtml(p.name)+'" aria-pressed="'+saved+'">'+(saved?'♥':'♡')+'</button>';
+}
+function card(p) {
+  return '<article class="product"><a href="'+productUrl(p)+'">'+art(p)+'<h3>'+
+    escapeHtml(p.name)+'</h3><span class="muted">'+escapeHtml(p.type)+' · '+
+    escapeHtml(priceText(p))+(p.available?'':' · Sold out')+'</span></a>'+heart(p)+'</article>';
+}
+function render() {
+  if (!grid) return;
+  if(catalogueStatus==='loading') {grid.innerHTML='<p role="status">Loading the collection…</p>';return;}
+  if(catalogueStatus==='error') {grid.innerHTML='<p role="status">The collection could not load. <button data-action="retry">Try again</button></p>';return;}
+  const q=search.value.trim().toLowerCase();
+  const matches=products.filter(p=>(filter==='All'||p.type===filter)&&
+    (!savedOnly||wishlist.includes(p.handle))&&[p.name,p.type,p.description].join(' ').toLowerCase().includes(q));
+  grid.innerHTML=matches.map(card).join('')||(products.length?'<p>No matching products.</p>':'<p>Our first collection is coming soon.</p>');
+}
+function updateHero() {
+  const p=products[0], image=document.querySelector('.hero-visual img'), label=document.querySelector('.hero-image-label');
+  if(!p||!image||!label) return;
+  image.src=imageSrc(p); image.alt=p.images[0]?.alt||p.name;
+  label.firstElementChild.textContent=p.name;
+  label.lastElementChild.textContent='COLLECTION PREVIEW';
+}
+function variantLabel(v, p) {
+  const options=v.options.filter(o=>p.variants.some(other=>
+    other.options.find(x=>x.name===o.name)?.value!==o.value));
+  return options.length ? options.map(o=>o.value).join(' / ') : (v.title==='Default Title'?'One size':v.title);
+}
+function updateWish() {
+  const b=document.querySelector('#detail-wish');
+  if(b&&currentProduct) {
+    const saved=wishlist.includes(currentProduct.handle);
+    b.textContent=saved?'♥ Saved to wishlist':'♡ Save to wishlist';
+    b.setAttribute('aria-pressed',String(saved));
+  }
+}
+// Preserve Shopify's size tables and formatting while removing all executable or remote content.
+function safeDescription(p) {
+  if(!p.descriptionHtml) return '<p>'+escapeHtml(p.description)+'</p>';
+  const parsed=new DOMParser().parseFromString(p.descriptionHtml,'text/html');
+  const out=document.createElement('div');
+  const allowed=new Set(['P','DIV','BR','H2','H3','H4','H5','STRONG','B','EM','I','U','S','UL','OL','LI','BLOCKQUOTE','TABLE','THEAD','TBODY','TFOOT','TR','TH','TD','CAPTION','HR','SPAN']);
+  const blocked=new Set(['SCRIPT','STYLE','IFRAME','OBJECT','EMBED','SVG','MATH','TEMPLATE','IMG','VIDEO','AUDIO','INPUT','FORM','BUTTON','LINK','META','BASE']);
+  function visit(node,parent) {
+    if(node.nodeType===3){parent.append(document.createTextNode(node.textContent));return;}
+    if(node.nodeType!==1||blocked.has(node.tagName))return;
+    const element=allowed.has(node.tagName)?document.createElement(node.tagName.toLowerCase()):parent;
+    if(element!==parent){
+      if(node.tagName==='TH'||node.tagName==='TD')for(const a of ['colspan','rowspan']){
+        const n=Number(node.getAttribute(a));if(Number.isInteger(n)&&n>1&&n<=20)element.setAttribute(a,String(n));
+      }
+      parent.append(element);
+    }
+    node.childNodes.forEach(child=>visit(child,element));
+  }
+  parsed.body.childNodes.forEach(node=>visit(node,out));
+  return out.innerHTML||'<p>'+escapeHtml(p.description)+'</p>';
+}
+function renderDetail() {
+  if (!detailRoot) return;
+  if (catalogueStatus==='loading') {detailRoot.innerHTML='<p role="status">Loading the product…</p>';return;}
+  if (catalogueStatus==='error') {detailRoot.innerHTML='<p role="status">The product could not load. <button data-action="retry">Try again</button></p>';return;}
+  const params=new URLSearchParams(location.search);
+  currentProduct=findProduct(params.get('handle')) || products.find(p=>p.id===params.get('id'));
+  if(!currentProduct) {detailRoot.innerHTML='<h2>Product not found</h2><p>Return to the collection to see available pieces.</p>';return;}
+  const p=currentProduct;
+  document.title=p.name+' — ENIGMIST';
+  const v=p.variants.find(x=>x.id===selectedVariant);
+  const images=p.images.map((img,i)=>'<button class="gallery-thumb" data-gallery="'+i+
+    '" aria-label="View product image '+(i+1)+'" aria-pressed="'+(i===selectedImage)+'"><img src="'+
+    escapeHtml(img.url)+'" alt="'+escapeHtml(img.alt||p.name)+'"></button>').join('');
+  const variantButtons=p.variants.map(x=>'<button data-variant="'+escapeHtml(x.id)+'" aria-pressed="'+
+    (x.id===selectedVariant)+'" '+(x.available?'':'disabled')+'>'+escapeHtml(variantLabel(x,p))+
+    (x.available?'':' — Sold out')+'</button>').join('');
+  detailRoot.innerHTML='<div class="product-layout"><div><button class="zoom-button" data-action="zoom" aria-label="Enlarge product image">'+
+    art(p,selectedImage)+'</button><div class="gallery-thumbnails" role="group" aria-label="Product photographs">'+images+
+    '</div><p class="muted">Click image to enlarge</p></div><div><span class="eyebrow">Collection 001 / '+
+    escapeHtml(p.type)+'</span><h1>'+escapeHtml(p.name)+'</h1><p id="variant-price">'+
+    escapeHtml(v?money(v.price,v.currency)+' '+v.currency:priceText(p))+'</p><div class="shopify-description">'+
+    safeDescription(p)+'</div><strong>Select option</strong><div class="size-options" role="group" aria-label="Product options">'+
+    (variantButtons||'<p>No available options.</p>')+'</div><p id="size-status" role="status" class="muted">'+
+    (v?escapeHtml(v.options.map(o=>o.name+': '+o.value).join(' · ')||v.title):'Choose an available option to continue.')+
+    '</p><button class="primary" data-action="add" '+(v?.available?'':'disabled')+'>'+ (p.available?'Add to bag':'Sold out')+
+    '</button><button data-wish="'+escapeHtml(p.handle)+'" id="detail-wish"></button>'+
+    '<details><summary>Shipping and returns</summary><p>Pre-launch preview. Shipping, taxes, and final totals are calculated in Shopify checkout when the store is open.</p></details></div></div>';
+  const related=document.querySelector('#related');
+  related.innerHTML=products.filter(x=>x.handle!==p.handle).map(card).join('');
+  if(!related.children.length) related.previousElementSibling.hidden=true;
+  updateWish();
+}
+function show(html, drawer=false) {
+  modal.classList.toggle('drawer',drawer);
+  modal.innerHTML='<button class="close" data-action="close" aria-label="Close">✕</button>'+html;
+  if(!modal.open) modal.showModal();
+}
+function bag(message='') {
+  if(catalogueStatus!=='ready') {show('<h2>Your bag</h2><p>Wait for the collection to finish loading.</p>',true);return;}
+  const totals=new Map();
+  const rows=cart.map((x,i)=>{
+    const found=findVariant(x.variantId); if(!found) return '';
+    const {p,variant:v}=found;
+    totals.set(v.currency,(totals.get(v.currency)||0)+v.price*x.qty);
+    const image=v.image?.url||imageSrc(p);
+    return '<div class="cartline"><a href="'+productUrl(p)+'"><img class="cart-thumb" src="'+escapeHtml(image)+
+      '" alt="'+escapeHtml(p.name)+'"></a><div class="cart-info"><strong>'+escapeHtml(p.name)+
+      '</strong><p class="muted">'+escapeHtml(v.options.map(o=>o.value).join(' / ')||v.title)+' · '+
+      escapeHtml(money(v.price*x.qty,v.currency))+'</p><button data-remove="'+i+'">Remove</button></div><div>'+
+      '<button data-minus="'+i+'" aria-label="Decrease quantity">−</button> '+x.qty+
+      ' <button data-plus="'+i+'" aria-label="Increase quantity" '+(x.qty>=MAX_QTY?'disabled':'')+'>+</button></div></div>';
+  }).join('');
+  const subtotal=[...totals].map(([currency,total])=>money(total,currency)+' '+currency).join(' + ')||money(0)+' AUD';
+  const notice=message|| (changedBag?'Unavailable items were removed from your bag.':'');
+  changedBag=false;
+  const checkout=cart.length?(ENIGMIST_SHOPIFY.checkoutEnabled?
+    '<button class="primary" data-action="checkout" '+(checkoutBusy?'disabled':'')+'>'+
+    (checkoutBusy?'Connecting to Shopify…':'Open Shopify test checkout')+'</button>':
+    '<button class="primary" disabled>Checkout opens at launch</button>'):'';
+  show('<h2>Your bag</h2>'+(notice?'<p class="notice" role="status">'+escapeHtml(notice)+'</p>':'')+
+    (rows||'<p>Your bag is empty.</p>')+'<h3>Subtotal: '+escapeHtml(subtotal)+'</h3>'+
+    '<p class="muted">Shipping and taxes are calculated at checkout. '+(ENIGMIST_SHOPIFY.checkoutEnabled?
+      'Use Shopify test mode only.':'Pre-launch preview — no orders or payments.')+'</p>'+checkout,true);
+}
+async function startCheckout() {
+  if(checkoutBusy||!cart.length||!ENIGMIST_SHOPIFY.checkoutEnabled) return;
+  checkoutBusy=true; bag();
+  try {
+    const lines=cart.map(x=>({merchandiseId:x.variantId,quantity:x.qty}));
+    const url=await createShopifyCheckout(lines);
+    location.assign(url);
+  } catch (e) {
+    checkoutBusy=false;
+    bag(e.message||'Checkout is unavailable. Please try again.');
+  }
+}
+if(grid) {
+  const b=document.createElement('button');
+  b.id='wishlist-toggle';b.className='wishlist-toggle';grid.before(b);
+  b.onclick=()=>{savedOnly=!savedOnly;persist();render()};
+  search.oninput=render;
+  document.querySelectorAll('.filter').forEach(b=>b.onclick=()=>{
+    filter=b.dataset.filter;
+    document.querySelectorAll('.filter').forEach(x=>{
+      x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b))
+    });render();
+  });
+}
+bagButton.onclick=()=>bag();
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b||b.disabled) return;
+  const d=b.dataset;
+  if(d.wish!==undefined) {
+    const handle=d.wish;if(!findProduct(handle))return;
+    wishlist=wishlist.includes(handle)?wishlist.filter(x=>x!==handle):[...wishlist,handle].slice(0,MAX_ITEMS);
+    persist();render();updateWish();document.querySelectorAll('.heart').forEach(h=>{
+      const p=findProduct(h.dataset.wish);if(!p)return;
+      const saved=wishlist.includes(p.handle);h.textContent=saved?'♥':'♡';h.setAttribute('aria-pressed',String(saved));
+      h.setAttribute('aria-label',(saved?'Remove from':'Add to')+' wishlist: '+p.name);
+    });
+  }
+  if(d.variant&&currentProduct){
+    const v=currentProduct.variants.find(x=>x.id===d.variant);
+    if(v?.available){
+      selectedVariant=v.id;
+      const i=currentProduct.images.findIndex(x=>x.url===v.image?.url);
+      if(i>=0)selectedImage=i;
+      renderDetail();
+      Array.from(document.querySelectorAll('[data-variant]')).find(el=>el.dataset.variant===selectedVariant)?.focus();
+    }
+  }
+  if(d.gallery!==undefined&&currentProduct){
+    const i=Number(d.gallery);if(Number.isInteger(i)&&currentProduct.images[i]){
+      selectedImage=i;renderDetail();document.querySelector('[data-gallery="'+i+'"]')?.focus();
+    }
+  }
+  for(const action of ['minus','plus','remove']) if(d[action]!==undefined){
+    const i=Number(d[action]);if(!Number.isInteger(i)||i<0||!cart[i]||checkoutBusy)return;
+    if(action==='remove')cart.splice(i,1);else if(action==='plus')cart[i].qty=Math.min(MAX_QTY,cart[i].qty+1);
+    else if(--cart[i].qty===0)cart.splice(i,1);
+    persist();bag();
+  }
+  if(d.action==='zoom'&&currentProduct)show('<img class="zoom-image" src="'+escapeHtml(imageSrc(currentProduct,selectedImage))+
+    '" alt="'+escapeHtml(currentProduct.name)+'">');
+  if(d.action==='add'&&currentProduct&&selectedVariant){
+    const v=currentProduct.variants.find(x=>x.id===selectedVariant);
+    if(!v?.available)return;
+    const item=cart.find(x=>x.variantId===v.id);
+    if(item)item.qty=Math.min(MAX_QTY,item.qty+1);
+    else if(cart.length<MAX_ITEMS)cart.push({variantId:v.id,qty:1});
+    persist();bag();
+  }
+  if(d.action==='close')modal.close();
+  if(d.action==='checkout')startCheckout();
+  if(d.action==='retry')initialise();
+});
+async function initialise(){
+  catalogueStatus='loading';render();renderDetail();
+  try{
+    products=await loadShopifyCatalogue();
+    wishlist=[...new Set(read(WISH_KEY).filter(handle=>findProduct(handle)))];
+    cart=normaliseCart(read(CART_KEY));
+    catalogueStatus='ready';render();renderDetail();updateHero();persist();
+  }catch(e){
+    console.warn('ENIGMIST catalogue unavailable:',e.message);
+    catalogueStatus='error';render();renderDetail();
+  }
+}
+initialise();
 
 // VERSION 7 — progressive editorial enhancements
 (function editorialExperience(){
