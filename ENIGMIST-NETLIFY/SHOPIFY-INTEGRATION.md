@@ -15,10 +15,12 @@ Shopify hosts checkout; ENIGMIST never captures card information.
   title may include "Copy"). Confirm variant prices are AUD 75 and size
   availability is correct. Do not duplicate the product just for this test.
 - No private token, Admin API key, customer credentials or bank information
-  belongs in this repository. This initial implementation uses supported
-  tokenless Storefront API access. If Shopify restricts tokenless access for
-  this store/publication, a restricted public storefront token may be needed;
-  never substitute the private token.
+  belongs in this repository. The locked Shopify Online Store rejects tokenless requests. Configure the
+  fresh Headless **public** Storefront access token in the local or generated
+  `public/storefront-config.json` as `{"publicStorefrontToken":"YOUR_PUBLIC_TOKEN"}`.
+  The repository contains an empty placeholder. This file is browser-readable;
+  never use a private token. Do not commit your populated local config.
+  For release, generate this file from a Cloudflare build setting.
 
 ## Local preview
 
