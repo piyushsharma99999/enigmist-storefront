@@ -86,16 +86,16 @@ async function routeShopify(context){
     await page.getByRole('button',{name:'Close',exact:true}).click();
     await page.reload();await page.locator('#product-detail h1').waitFor();
     assert.equal(await page.locator('#bag').innerText(),'Bag (2)');await page.locator('#bag').click();
-    await page.getByRole('button',{name:'Open Shopify test checkout'}).click();
+    await page.getByRole('button',{name:'Continue to checkout'}).click();
     await page.getByRole('status').filter({hasText:'Variant unavailable'}).waitFor();
     assert.equal(page.url().startsWith(base),true);
     assert.deepEqual(cartRequests[0].lines,[{merchandiseId:'gid://shopify/ProductVariant/112',quantity:2}]);
     failCart=false;badCheckout=true;
-    await page.getByRole('button',{name:'Open Shopify test checkout'}).click();
+    await page.getByRole('button',{name:'Continue to checkout'}).click();
     await page.getByRole('status').filter({hasText:'unexpected checkout destination'}).waitFor();
     assert.equal(page.url().startsWith(base),true);
     badCheckout=false;
-    await page.getByRole('button',{name:'Open Shopify test checkout'}).click();
+    await page.getByRole('button',{name:'Continue to checkout'}).click();
     await page.waitForURL(checkoutUrl);assert.equal(visitedCheckout,true);
     assert.equal(errors.length,0,errors.join('\n'));
     // Mobile and failure regression.
@@ -106,7 +106,7 @@ async function routeShopify(context){
     assert.equal(await page.locator('#products .product').count(),0);
     failCatalogue=false;await page.getByRole('button',{name:'Try again'}).click();
     await page.locator('#products .product').nth(1).waitFor();
-    // Production domain stays gated even with catalogue available.
+    // Unknown domain stays gated even with catalogue available.
     await context.route('https://enigmist.test/**',route=>{
       const pathname=new URL(route.request().url()).pathname;
       const file=path.join(root,pathname==='/'?'index.html':pathname);
@@ -117,9 +117,9 @@ async function routeShopify(context){
     await page.goto('https://enigmist.test');await page.locator('#products .product').first().waitFor();
     await page.locator('#products .product a').first().click();await page.getByRole('button',{name:'M',exact:true}).click();
     await page.getByRole('button',{name:'Add to bag'}).click();
-    assert.equal(await page.getByRole('button',{name:'Checkout opens at launch'}).isDisabled(),true);
+    assert.equal(await page.getByRole('button',{name:'Checkout unavailable on this domain'}).isDisabled(),true);
     assert.equal(cartRequests.length,3);
-    console.log('PASS: paginated catalogue, product photos, variants, prices, wishlist, size table sanitizing, bag persistence, API error handling, safe mock checkout redirect, mobile layout, production checkout gate.');
+    console.log('PASS: paginated catalogue, product photos, variants, prices, wishlist, size table sanitizing, bag persistence, API error handling, safe mock checkout redirect, mobile layout, unknown domain gate.');
     await context.close();
   }finally{await browser.close();server.close();}
 })().catch(e=>{console.error(e);server.close();process.exit(1)});
