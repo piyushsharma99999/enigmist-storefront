@@ -1,10 +1,166 @@
-// ENIGMIST Collection 001 — initial signature capsule.
-// Prices and specifications are indicative until supplier sampling is complete.
-const products = [
-  {id:11,name:'Cipher',type:'Hoodie',price:89.95,theme:'The ENIGMIST emblem',colour:'#272727'},
-  {id:12,name:'Signature',type:'T-shirt',price:49.95,theme:'The ENIGMIST wordmark',colour:'#eae5d8'}
-];
-const productImages = {
-  11: 'images/products/product-11.png',
-  12: 'images/products/product-12.png'
-};
+// ENIGMIST — Shopify Storefront API (public catalogue, no credentials).
+// Tokenless access is supported for catalogue reads and Cart API mutations.
+// Keep private tokens and Admin API credentials out of browser code.
+const ENIGMIST_SHOPIFY = Object.freeze({
+  shop: 'pb020b-jd.myshopify.com',
+  apiVersion: '2026-10',
+  country: 'AU',
+  // The production storefront must not open checkout until separately approved.
+  checkoutEnabled: ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+});
+const SHOPIFY_URL = 'https://' + ENIGMIST_SHOPIFY.shop + '/api/' + ENIGMIST_SHOPIFY.apiVersion + '/graphql.json';
+const PRODUCT_VARIANT = `
+  id title availableForSale selectedOptions { name value }
+  price { amount currencyCode }
+  image { url altText }
+`;
+const PRODUCT_FIELDS = `
+  id handle title description descriptionHtml productType availableForSale
+  images(first: 12) { nodes { url altText } }
+  variants(first: 20) {
+    nodes { ${PRODUCT_VARIANT} }
+    pageInfo { hasNextPage endCursor }
+  }
+`;
+
+async function shopifyRequest(query, variables = {}) {
+  const response = await fetch(SHOPIFY_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+    body: JSON.stringify({query, variables}),
+    signal: AbortSignal.timeout(15000),
+    credentials: 'omit',
+    cache: 'no-store'
+  });
+  if (!response.ok) throw new Error('Shopify returned HTTP ' + response.status);
+  const json = await response.json();
+  if (json.errors?.length || !json.data) {
+    throw new Error(json.errors?.[0]?.message || 'Shopify returned no data.');
+  }
+  return json.data;
+}
+
+function safeShopifyImage(url) {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname;
+    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password &&
+        (host === 'cdn.shopify.com' || host === 'cdn.shopifycdn.net' ||
+         host === ENIGMIST_SHOPIFY.shop || host === 'enigmist.com' || host === 'www.enigmist.com')) {
+      return parsed.href;
+    }
+  } catch {}
+  return '';
+}
+
+function safeCheckoutUrl(url) {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname;
+    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password &&
+        (host === ENIGMIST_SHOPIFY.shop || host === 'checkout.shopify.com' ||
+         host === 'shop.app' || host === 'checkout.shop.app')) return parsed.href;
+  } catch {}
+  throw new Error('Shopify returned an unexpected checkout destination.');
+}
+
+function normaliseImage(image) {
+  const url = safeShopifyImage(image?.url);
+  return url ? {url, alt: String(image.altText || '')} : null;
+}
+
+function normaliseVariant(v) {
+  const amount = Number(v?.price?.amount);
+  if (!/^gid:\/\/shopify\/ProductVariant\/\d+$/.test(v?.id || '') ||
+      !Number.isFinite(amount) || amount < 0 || !/^[A-Z]{3}$/.test(v?.price?.currencyCode || '')) return null;
+  return {
+    id: v.id, title: String(v.title || ''),
+    options: Array.isArray(v.selectedOptions) ? v.selectedOptions.map(o => ({
+      name: String(o.name || ''), value: String(o.value || '')
+    })) : [],
+    available: v.availableForSale === true,
+    price: amount, currency: v.price.currencyCode, image: normaliseImage(v.image)
+  };
+}
+
+function normaliseProduct(p) {
+  if (!p?.handle || !p?.title) return null;
+  const variants = p.variants.nodes.map(normaliseVariant).filter(Boolean);
+  const name = String(p.title);
+  const kind = String(p.productType || '');
+  const search = (kind + ' ' + name).toLowerCase();
+  const type = /hoodie|hooded/.test(search) ? 'Hoodie' :
+    /t[ -]?shirt|\btee\b/.test(search) ? 'T-shirt' : kind || 'Other';
+  const images = p.images.nodes.map(normaliseImage).filter(Boolean);
+  for (const variant of variants) if (variant.image && !images.some(i => i.url === variant.image.url)) images.push(variant.image);
+  return {
+    id: String(p.id), handle: String(p.handle), name, type,
+    description: String(p.description || ''), descriptionHtml: String(p.descriptionHtml || ''),
+    available: p.availableForSale === true && variants.some(v => v.available),
+    images, variants
+  };
+}
+
+async function loadShopifyCatalogue() {
+  const query = `query Catalogue($cursor: String, $country: CountryCode)
+    @inContext(country: $country) {
+    products(first: 6, after: $cursor) {
+      nodes { ${PRODUCT_FIELDS} }
+      pageInfo { hasNextPage endCursor }
+    }
+  }`;
+  const products = [];
+  let cursor = null;
+  // Paginate products and variant options so a later drop is not truncated.
+  do {
+    const data = await shopifyRequest(query, {cursor, country: ENIGMIST_SHOPIFY.country});
+    const connection = data.products;
+    for (const p of connection.nodes) {
+      let page = p.variants.pageInfo;
+      while (page.hasNextPage) {
+        const more = await shopifyRequest(`query MoreVariants($id: ID!, $cursor: String, $country: CountryCode)
+          @inContext(country: $country) {
+            node(id: $id) { ... on Product { variants(first: 30, after: $cursor) {
+              nodes { ${PRODUCT_VARIANT} } pageInfo { hasNextPage endCursor }
+            } } }
+          }`, {id: p.id, cursor: page.endCursor, country: ENIGMIST_SHOPIFY.country});
+        const batch = more.node.variants;
+        p.variants.nodes.push(...batch.nodes);
+        if (batch.pageInfo.hasNextPage && batch.pageInfo.endCursor === page.endCursor) throw new Error('Variant pagination did not advance.');
+        page = batch.pageInfo;
+      }
+      const product = normaliseProduct(p);
+      if (product) products.push(product);
+    }
+    const next = connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null;
+    if (connection.pageInfo.hasNextPage && (!next || next === cursor)) throw new Error('Catalogue pagination did not advance.');
+    cursor = next;
+  } while (cursor);
+  return products;
+}
+
+async function createShopifyCheckout(lines) {
+  if (!ENIGMIST_SHOPIFY.checkoutEnabled) throw new Error('Checkout is not open on this storefront yet.');
+  if (!Array.isArray(lines) || !lines.length || lines.some(line =>
+      !/^gid:\/\/shopify\/ProductVariant\/\d+$/.test(line.merchandiseId) ||
+      !Number.isSafeInteger(line.quantity) || line.quantity < 1 || line.quantity > 10)) {
+    throw new Error('Invalid shopping bag. Please review your selections.');
+  }
+  const data = await shopifyRequest(`mutation CreateCart($input: CartInput!, $country: CountryCode)
+    @inContext(country: $country) {
+      cartCreate(input: $input) {
+        cart { checkoutUrl totalQuantity }
+        userErrors { field message }
+        warnings { code message }
+      }
+    }`, {country: ENIGMIST_SHOPIFY.country, input: {
+      lines, buyerIdentity: {countryCode: ENIGMIST_SHOPIFY.country}
+    }});
+  const result = data.cartCreate;
+  if (result.userErrors?.length) throw new Error(result.userErrors.map(e => e.message).join(' '));
+  if (result.warnings?.length) throw new Error(result.warnings.map(e => e.message).join(' '));
+  if (!result.cart || result.cart.totalQuantity !== lines.reduce((n, line) => n + line.quantity, 0)) {
+    throw new Error('The Shopify bag has changed. Please review your selections.');
+  }
+  return safeCheckoutUrl(result.cart.checkoutUrl);
+}
