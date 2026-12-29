@@ -1,7 +1,18 @@
-
 {
   "name": "enigmist-storefront",
   "compatibility_date": "2026-12-26",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "enigmist.com",
+      "custom_domain": true
+    },
+    {
+      "pattern": "www.enigmist.com",
+      "custom_domain": true
+    }
+  ],
   "assets": {
     "directory": "./ENIGMIST-NETLIFY/public"
   }
