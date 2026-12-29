@@ -15,5 +15,8 @@
   ],
   "assets": {
     "directory": "./ENIGMIST-NETLIFY/public"
+  },
+  "build": {
+    "command": "node ENIGMIST-NETLIFY/configure-storefront.cjs"
   }
 }
