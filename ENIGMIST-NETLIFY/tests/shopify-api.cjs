@@ -9,9 +9,10 @@ const p=(n,title,variants)=>({id:'gid://shopify/Product/'+n,handle:'item-'+n,tit
   descriptionHtml:'<p>Description</p>',productType:'',availableForSale:true,
   images:{nodes:[{url:'https://cdn.shopify.com/hoodie.png',altText:'Front'},{url:'https://evil.example/image.png'}]},
   variants:{nodes:variants,pageInfo:{hasNextPage:n===1,endCursor:n===1?'next-variant':null}}});
-const mk=(hostname='localhost')=>{
+const mk=(hostname='localhost',publicToken='')=>{
   const calls=[];let responses=[];
   const context=vm.createContext({location:{hostname},URL,AbortSignal,fetch:async(url,options)=>{
+    if(url==='storefront-config.json')return {ok:true,status:200,json:async()=>({publicStorefrontToken:publicToken})};
     calls.push({url,options,body:JSON.parse(options.body)});
     const reply=responses.shift();if(!reply)throw Error('unexpected request');
     return {ok:reply.status===undefined||reply.status===200,status:reply.status||200,json:async()=>reply.body};
@@ -48,6 +49,13 @@ const ok=data=>({body:{data}});const plain=x=>JSON.parse(JSON.stringify(x));
   a.setResponses([ok({cartCreate:{cart:{checkoutUrl:'https://pb020b-jd.myshopify.com/checkouts/test',totalQuantity:1},userErrors:[],warnings:[]}})]);
   await assert.rejects(a.run('createShopifyCheckout('+line+')'),/bag has changed/);
   await assert.rejects(a.run('createShopifyCheckout([{merchandiseId:"bad",quantity:100}])'),/Invalid shopping bag/);
+  const authenticated=mk('localhost','00000000000000000000000000000000');
+  authenticated.setResponses([ok({shop:{name:'ENIGMIST'}})]);
+  assert.equal((await authenticated.run('shopifyRequest("{ shop { name } }")')).shop.name,'ENIGMIST');
+  assert.equal(authenticated.calls[0].options.headers['X-Shopify-Storefront-Access-Token'],'00000000000000000000000000000000');
+  const rejected=mk('localhost','shpat_not-a-real-private-token');
+  await assert.rejects(rejected.run('shopifyRequest("{ shop { name } }")'),/Invalid public Storefront token/);
+  assert.equal(rejected.calls.length,0);
   const publicSite=mk('enigmist.com');
   await assert.rejects(publicSite.run('createShopifyCheckout('+line+')'),/not open/);
   assert.equal(publicSite.calls.length,0);
