@@ -1,5 +1,6 @@
-// ENIGMIST — Shopify Storefront API (public catalogue, no credentials).
-// Tokenless access is supported for catalogue reads and Cart API mutations.
+// ENIGMIST — Shopify Storefront API (public catalogue).
+// The locked Online Store requires the Headless public Storefront access token.
+// Read it from the local/deployment storefront-config.json; no token is committed.
 // Keep private tokens and Admin API credentials out of browser code.
 const ENIGMIST_SHOPIFY = Object.freeze({
   shop: 'pb020b-jd.myshopify.com',
@@ -23,19 +24,46 @@ const PRODUCT_FIELDS = `
   }
 `;
 
+let publicTokenPromise;
+function getPublicStorefrontToken() {
+  if (!publicTokenPromise) publicTokenPromise = (async () => {
+    // This file is intentionally browser-readable. Never place a private token in it.
+    const response = await fetch('storefront-config.json', {
+      credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(5000)
+    });
+    if (response.status === 404) return '';
+    if (!response.ok) throw new Error('Storefront configuration could not load.');
+    const config = await response.json();
+    const token = String(config.publicStorefrontToken || '').trim();
+    if (token && (!/^[A-Za-z0-9_-]{16,128}$/.test(token) ||
+         /^(shpat_|shpca_|shpss_|shpua_|shppa_)/i.test(token))) {
+      throw new Error('Invalid public Storefront token format. Do not use a private or Admin token.');
+    }
+    return token;
+  })().catch(error => { publicTokenPromise = undefined; throw error; });
+  return publicTokenPromise;
+}
+
 async function shopifyRequest(query, variables = {}) {
+  const token = await getPublicStorefrontToken();
+  const headers = { 'Content-Type': 'application/json', 'Accept': 'application/json' };
+  if (token) headers['X-Shopify-Storefront-Access-Token'] = token;
   const response = await fetch(SHOPIFY_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+    method: 'POST', headers,
     body: JSON.stringify({query, variables}),
     signal: AbortSignal.timeout(15000),
     credentials: 'omit',
     cache: 'no-store'
   });
-  if (!response.ok) throw new Error('Shopify returned HTTP ' + response.status);
-  const json = await response.json();
-  if (json.errors?.length || !json.data) {
-    throw new Error(json.errors?.[0]?.message || 'Shopify returned no data.');
+  let json;
+  try { json = await response.json(); } catch {}
+  if (!response.ok || json?.errors?.length || !json?.data) {
+    const detail = json?.errors?.[0]?.message || json?.errors?.[0]?.extensions?.code;
+    // Do not echo the token even if an upstream error ever includes it.
+    const message = detail ? String(detail) : '';
+    const safeMessage = token ? message.split(token).join('[redacted]') : message;
+    throw new Error((!response.ok ? 'Shopify returned HTTP ' + response.status + ': ' : '') +
+      (safeMessage || 'Shopify returned no data.'));
   }
   return json.data;
 }
