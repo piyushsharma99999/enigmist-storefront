@@ -1030,3 +1030,16 @@ body{font-size:16px}
 #shop .grid .art {aspect-ratio:1/1}
 #related {grid-template-columns:minmax(0,1fr);max-width:350px}
 @media(max-width:700px){#shop .grid {gap:12px}}
+
+/* Shopify integration: actual product image gallery, unavailable states and size tables. */
+.gallery-thumbnails{display:flex;gap:10px;flex-wrap:wrap;margin-block:12px}
+.gallery-thumb{width:76px;height:76px;padding:3px;background:var(--paper,#f9f5ef);border:1px solid var(--border,#c9c3b9);cursor:pointer}
+.gallery-thumb img{width:100%;height:100%;object-fit:contain;display:block}
+.gallery-thumb[aria-pressed=true]{border:2px solid var(--dark,#171717)}
+.shopify-description{overflow-x:auto;overflow-wrap:anywhere}
+.shopify-description p{white-space:pre-line}
+.shopify-description table{border-collapse:collapse;font-size:13px;margin-block:12px;min-width:max-content}
+.shopify-description td,.shopify-description th{border:1px solid var(--border,#c9c3b9);padding:8px;text-align:left}
+button:disabled{cursor:not-allowed;opacity:.58}
+.gallery-thumb:focus-visible,.size-options button:focus-visible{outline:2px solid var(--dark,#171717);outline-offset:3px}
+@media(max-width:700px){.gallery-thumb{width:62px;height:62px}}

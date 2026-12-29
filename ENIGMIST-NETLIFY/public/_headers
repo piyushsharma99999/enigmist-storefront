@@ -1,7 +1,6 @@
-# Static pre-launch site. Review before adding trusted third-party commerce,
-# analytics, embedded resources or checkout forms.
+# Shopify storefront catalogue integration. Allow only the project's storefront API and Shopify images.
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://cdn.shopify.com https://cdn.shopifycdn.net https://pb020b-jd.myshopify.com; font-src 'self'; connect-src 'self' https://pb020b-jd.myshopify.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
